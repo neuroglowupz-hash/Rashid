@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer rounded frame representing a phone screen -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#7C6BFF"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M39,26 H69 A7,7 0 0 1 76,33 V75 A7,7 0 0 1 69,82 H39 A7,7 0 0 1 32,75 V33 A7,7 0 0 1 39,26 Z" />
+    <!-- Dynamic play/sync pulse glyph inside -->
+    <path
+        android:fillColor="#2DE2E6"
+        android:pathData="M48,43 L66,54 L48,65 Z" />
+    <!-- Top sync spark -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M62,33 L64,37 L68,39 L64,41 L62,45 L60,41 L56,39 L60,37 Z" />
+</vector>

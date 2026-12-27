@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WallSync</string>
+    <string name="wallpaper_service_label">WallSync Auto Live Wallpaper</string>
+    <string name="wallpaper_description">Automatically updates your home and lock screen live wallpaper whenever a new video is shared by the community.</string>
+    <string name="notification_channel_name">Wallpaper Updates</string>
+    <string name="notification_channel_description">Notifications when a new community live wallpaper is synced to your device.</string>
+</resources>

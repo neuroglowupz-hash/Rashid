@@ -1,0 +1,21 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Public read so clients and Coil VideoFrameDecoder can stream thumbnails/videos.
+    // Writes are scoped to the authenticated (anonymous) uploader's UID folder and capped at 20 MB.
+    match /wallpapers/{uid}/{fileName} {
+      allow read: if true;
+
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.size > 0
+        && request.resource.size <= 20 * 1024 * 1024
+        && (request.resource.contentType == 'video/mp4'
+            || request.resource.contentType == 'video/webm')
+        && fileName.matches('^[a-zA-Z0-9_-]+\\.(mp4|webm)$');
+
+      allow update, delete: if false;
+    }
+  }
+}

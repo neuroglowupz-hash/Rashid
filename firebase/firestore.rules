@@ -1,0 +1,54 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Public live wallpapers feed — anyone can read; any anonymously authenticated user can publish
+    // valid metadata, and documents cannot be overwritten or deleted by other clients.
+    match /wallpapers/{wallpaperId} {
+      allow read: if true;
+
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasAll([
+          'videoUrl',
+          'uploadedBy',
+          'timestamp',
+          'caption',
+          'fileName',
+          'mimeType',
+          'durationMs',
+          'fileSizeBytes',
+          'status'
+        ])
+        && request.resource.data.uploadedBy == request.auth.uid
+        && request.resource.data.videoUrl is string
+        && request.resource.data.videoUrl.matches('^https://.*')
+        && request.resource.data.caption is string
+        && request.resource.data.caption.size() <= 120
+        && request.resource.data.mimeType in ['video/mp4', 'video/webm']
+        && request.resource.data.durationMs is number
+        && request.resource.data.durationMs > 0
+        && request.resource.data.durationMs <= 15000
+        && request.resource.data.fileSizeBytes is number
+        && request.resource.data.fileSizeBytes > 0
+        && request.resource.data.fileSizeBytes <= 20971520
+        && request.resource.data.status == 'active'
+        && request.resource.data.reportCount == 0;
+
+      // Only Cloud Functions / Admin SDK may update moderation fields or delete documents.
+      allow update, delete: if false;
+    }
+
+    // Moderation reports: authenticated users can submit reports, never read others' reports.
+    match /reports/{reportId} {
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasAll(['wallpaperId', 'reportedBy', 'reason', 'timestamp'])
+        && request.resource.data.reportedBy == request.auth.uid
+        && request.resource.data.wallpaperId is string
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() <= 100;
+
+      allow read, update, delete: if false;
+    }
+  }
+}
