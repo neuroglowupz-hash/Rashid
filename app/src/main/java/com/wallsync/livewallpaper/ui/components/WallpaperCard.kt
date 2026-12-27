@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,7 +44,6 @@ import com.wallsync.livewallpaper.data.model.WallpaperItem
 import com.wallsync.livewallpaper.ui.theme.CyanSecondary
 import com.wallsync.livewallpaper.ui.theme.EmeraldActive
 import com.wallsync.livewallpaper.ui.theme.ObsidianCard
-import com.wallsync.livewallpaper.ui.theme.ObsidianOutline
 import com.wallsync.livewallpaper.ui.theme.TextMuted
 import com.wallsync.livewallpaper.ui.theme.VioletPrimary
 
@@ -54,24 +52,30 @@ fun WallpaperCard(
     item: WallpaperItem,
     isActive: Boolean,
     isApplying: Boolean,
-    onApplyClick: () -> Unit,
+    onPreviewClick: () -> Unit,
     onReportClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val borderColor = when {
-        isActive -> EmeraldActive.copy(alpha = 0.7f)
-        else -> ObsidianOutline.copy(alpha = 0.65f)
+    val shape = RoundedCornerShape(22.dp)
+    val borderBrush = if (isActive) {
+        Brush.linearGradient(
+            listOf(EmeraldActive.copy(alpha = 0.9f), CyanSecondary.copy(alpha = 0.7f))
+        )
+    } else {
+        Brush.linearGradient(
+            listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f))
+        )
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(0.62f)
-            .clip(RoundedCornerShape(18.dp))
+            .aspectRatio(0.60f)
+            .clip(shape)
             .background(ObsidianCard)
-            .border(if (isActive) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(18.dp))
-            .clickable(enabled = !isApplying, onClick = onApplyClick)
+            .border(width = if (isActive) 1.5.dp else 1.dp, brush = borderBrush, shape = shape)
+            .clickable(enabled = !isApplying, onClick = onPreviewClick)
     ) {
         // Video frame thumbnail via Coil VideoFrameDecoder
         AsyncImage(
@@ -85,24 +89,25 @@ fun WallpaperCard(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Subtle dark scrim for text legibility
+        // Cinematic dual scrim preserving crisp contrast for floating glass labels
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.3f),
-                        0.45f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.85f)
+                        0f to Color.Black.copy(alpha = 0.36f),
+                        0.32f to Color.Transparent,
+                        0.60f to Color.Transparent,
+                        1f to Color(0xFF05060A).copy(alpha = 0.92f)
                     )
                 )
         )
 
-        // Top badges row: duration / active badge + report button
+        // Top overlay row: pulsing LIVE badge or duration pill + subtle report button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(8.dp)
+                .padding(10.dp)
                 .align(Alignment.TopCenter),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -111,29 +116,26 @@ fun WallpaperCard(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(EmeraldActive.copy(alpha = 0.92f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .border(1.dp, EmeraldActive.copy(alpha = 0.65f), RoundedCornerShape(50))
+                        .padding(start = 4.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = Color.Black,
-                        modifier = Modifier.size(12.dp)
-                    )
+                    PulsingDot(color = EmeraldActive, size = 6.dp)
                     Text(
-                        text = "Active",
+                        text = "LIVE",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color.Black
+                        color = EmeraldActive
                     )
                 }
             } else if (item.durationMs > 0L) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.58f))
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -157,49 +159,50 @@ fun WallpaperCard(
             IconButton(
                 onClick = onReportClick,
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.52f))
+                    .background(Color.Black.copy(alpha = 0.48f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Flag,
                     contentDescription = "Report wallpaper",
                     tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
 
-        // Loading overlay while downloading & applying
+        // Loading overlay while downloading & hot-swapping
         if (isApplying) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f)),
+                    .background(Color.Black.copy(alpha = 0.62f)),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(
                         color = CyanSecondary,
                         strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(30.dp)
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Applying…",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Syncing…",
+                        style = MaterialTheme.typography.labelMedium,
                         color = Color.White
                     )
                 }
             }
         }
 
-        // Bottom metadata
+        // Bottom caption & uploader metadata
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomStart)
-                .padding(10.dp)
+                .padding(12.dp)
         ) {
             Text(
                 text = item.caption.ifBlank { "Community Loop" },
@@ -208,17 +211,24 @@ fun WallpaperCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "@${item.shortUploaderId}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = VioletPrimary
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(VioletPrimary.copy(alpha = 0.2f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "@${item.shortUploaderId}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VioletPrimary
+                    )
+                }
                 Text(
                     text = formatRelativeTime(item.timestamp),
                     style = MaterialTheme.typography.labelSmall,
@@ -229,7 +239,7 @@ fun WallpaperCard(
     }
 }
 
-private fun formatRelativeTime(timestampMs: Long): String {
+fun formatRelativeTime(timestampMs: Long): String {
     if (timestampMs <= 0L) return "just now"
     return DateUtils.getRelativeTimeSpanString(
         timestampMs,

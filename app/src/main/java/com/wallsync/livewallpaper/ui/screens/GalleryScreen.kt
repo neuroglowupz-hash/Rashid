@@ -3,6 +3,7 @@ package com.wallsync.livewallpaper.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,15 +15,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -39,19 +41,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.wallsync.livewallpaper.data.model.WallpaperItem
+import com.wallsync.livewallpaper.ui.components.ActiveEngineHeroCard
 import com.wallsync.livewallpaper.ui.components.FirebaseNoticeCard
+import com.wallsync.livewallpaper.ui.components.GlassPanel
+import com.wallsync.livewallpaper.ui.components.GradientActionButton
+import com.wallsync.livewallpaper.ui.components.PulsingDot
+import com.wallsync.livewallpaper.ui.components.ScreenHeader
 import com.wallsync.livewallpaper.ui.components.SetupBanner
 import com.wallsync.livewallpaper.ui.components.WallpaperCard
+import com.wallsync.livewallpaper.ui.components.WallpaperPreviewSheet
 import com.wallsync.livewallpaper.ui.theme.CyanSecondary
 import com.wallsync.livewallpaper.ui.theme.EmeraldActive
+import com.wallsync.livewallpaper.ui.theme.EyebrowTextStyle
 import com.wallsync.livewallpaper.ui.theme.ObsidianBg
 import com.wallsync.livewallpaper.ui.theme.ObsidianCard
 import com.wallsync.livewallpaper.ui.theme.ObsidianOutline
@@ -65,6 +78,13 @@ private val REPORT_REASONS = listOf(
     "Broken or corrupted video"
 )
 
+private enum class FeedFilter(val label: String) {
+    ALL("All Loops"),
+    SHORT("Quick ≤ 8s"),
+    MP4("MP4"),
+    WEBM("WebM")
+}
+
 @Composable
 fun GalleryScreen(
     state: WallSyncUiState,
@@ -75,127 +95,171 @@ fun GalleryScreen(
     onRetryFeed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
+    var selectedFilter by rememberSaveable { mutableStateOf(FeedFilter.ALL) }
+    var itemToPreview by remember { mutableStateOf<WallpaperItem?>(null) }
     var itemToReport by remember { mutableStateOf<WallpaperItem?>(null) }
+
+    val filteredFeed = remember(state.feed, selectedFilter) {
+        when (selectedFilter) {
+            FeedFilter.ALL -> state.feed
+            FeedFilter.SHORT -> state.feed.filter { it.durationMs in 1..8_000L }
+            FeedFilter.MP4 -> state.feed.filter { !it.mimeType.contains("webm", ignoreCase = true) }
+            FeedFilter.WEBM -> state.feed.filter { it.mimeType.contains("webm", ignoreCase = true) }
+        }
+    }
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header
+        // Editorial header + live pulsing status chip
         item(span = { GridItemSpan(2) }) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "WallSync",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Shared live wallpaper feed",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // Live status pill
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(
-                            if (state.isServiceActive) EmeraldActive.copy(alpha = 0.14f)
-                            else ObsidianCard
-                        )
-                        .border(
-                            1.dp,
-                            if (state.isServiceActive) EmeraldActive.copy(alpha = 0.5f)
-                            else ObsidianOutline,
-                            RoundedCornerShape(50)
-                        )
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
+            ScreenHeader(
+                eyebrow = "Live Studio",
+                title = "WallSync",
+                subtitle = "Community loops, synced automatically",
+                trailing = {
+                    Row(
                         modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (state.isServiceActive) EmeraldActive else CyanSecondary)
-                    )
-                    Text(
-                        text = if (state.isServiceActive) "Live Active" else "Setup Needed",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (state.isServiceActive) EmeraldActive else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (state.isServiceActive) EmeraldActive.copy(alpha = 0.14f)
+                                else ObsidianCard.copy(alpha = 0.9f)
+                            )
+                            .border(
+                                1.dp,
+                                if (state.isServiceActive) EmeraldActive.copy(alpha = 0.5f)
+                                else Color.White.copy(alpha = 0.14f),
+                                RoundedCornerShape(50)
+                            )
+                            .clickable(onClick = onActivateWallpaper)
+                            .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PulsingDot(
+                            color = if (state.isServiceActive) EmeraldActive else CyanSecondary,
+                            isPulsing = state.isServiceActive,
+                            size = 6.dp
+                        )
+                        Text(
+                            text = if (state.isServiceActive) "Live" else "Setup",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (state.isServiceActive) EmeraldActive else Color.White
+                        )
+                    }
                 }
-            }
+            )
         }
 
-        // One-time setup banner when DynamicLiveWallpaperService is not yet active
-        if (!state.isServiceActive) {
-            item(span = { GridItemSpan(2) }) {
+        // Featured Hero Banner: Setup guide or Now Playing engine card
+        item(span = { GridItemSpan(2) }) {
+            if (!state.isServiceActive) {
                 SetupBanner(onActivateClick = onActivateWallpaper)
-            }
-        } else if (!state.activeCaption.isNullOrBlank()) {
-            item(span = { GridItemSpan(2) }) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ObsidianCard)
-                        .border(1.dp, ObsidianOutline.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = EmeraldActive,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Now playing: ${state.activeCaption}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+            } else {
+                ActiveEngineHeroCard(
+                    caption = state.activeCaption,
+                    hasLocalVideo = !state.activeVideoPath.isNullOrBlank(),
+                    onPreviewClick = onActivateWallpaper
+                )
             }
         }
 
-        // Friendly notice when google-services.json isn't bundled yet
+        // Compact notice when Firebase isn't configured yet
         if (!state.isFirebaseConfigured) {
             item(span = { GridItemSpan(2) }) {
                 FirebaseNoticeCard()
             }
         }
 
-        // Section title
+        // Section heading + sync indicator
         item(span = { GridItemSpan(2) }) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Community History",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = if (state.autoUpdateEnabled) "Auto-sync ON" else "Manual",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (state.autoUpdateEnabled) CyanSecondary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column {
+                        Text(
+                            text = "RECENT DROPS",
+                            style = EyebrowTextStyle,
+                            color = VioletPrimary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Community Gallery",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (state.autoUpdateEnabled) CyanSecondary.copy(alpha = 0.14f)
+                                else ObsidianCard
+                            )
+                            .border(
+                                1.dp,
+                                if (state.autoUpdateEnabled) CyanSecondary.copy(alpha = 0.4f)
+                                else ObsidianOutline,
+                                RoundedCornerShape(50)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = if (state.autoUpdateEnabled) "Auto-Sync ON" else "Manual Mode",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (state.autoUpdateEnabled) CyanSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Filter chip strip
+                if (state.feed.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FeedFilter.entries.forEach { filter ->
+                            val selected = selectedFilter == filter
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (selected) VioletPrimary.copy(alpha = 0.22f)
+                                        else ObsidianCard.copy(alpha = 0.78f)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) VioletPrimary.copy(alpha = 0.75f)
+                                        else Color.White.copy(alpha = 0.10f),
+                                        RoundedCornerShape(50)
+                                    )
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedFilter = filter
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -204,9 +268,9 @@ fun GalleryScreen(
             !state.isFirebaseConfigured -> {
                 item(span = { GridItemSpan(2) }) {
                     EmptyFeedCard(
-                        title = "Test locally right away",
-                        subtitle = "Open the Upload tab to pick any 15s MP4/WebM video from your gallery and preview it on your live wallpaper.",
-                        ctaLabel = "Pick a Local Video",
+                        title = "Start with a local loop",
+                        subtitle = "Pick any 15s MP4 or WebM from your gallery in Studio to test the live wallpaper engine right now.",
+                        ctaLabel = "Open Upload Studio",
                         onCtaClick = onGoToUpload
                     )
                 }
@@ -217,69 +281,90 @@ fun GalleryScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(200.dp),
+                            .height(220.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = VioletPrimary)
+                        CircularProgressIndicator(color = VioletPrimary, strokeWidth = 2.5.dp)
                     }
                 }
             }
 
             state.feedError != null -> {
                 item(span = { GridItemSpan(2) }) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(ObsidianCard)
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "Could not load feed",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = state.feedError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedButton(onClick = onRetryFeed) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text("Retry")
+                    GlassPanel(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Could not load feed",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = state.feedError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            OutlinedButton(onClick = onRetryFeed, shape = RoundedCornerShape(12.dp)) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Try Again")
+                            }
                         }
                     }
                 }
             }
 
-            state.feed.isEmpty() -> {
+            filteredFeed.isEmpty() -> {
                 item(span = { GridItemSpan(2) }) {
                     EmptyFeedCard(
-                        title = "No wallpapers yet",
-                        subtitle = "Be the first to share a live wallpaper! Every connected device will update automatically.",
-                        ctaLabel = "Upload First Wallpaper",
+                        title = if (state.feed.isEmpty()) "Drop the first loop" else "No matches for filter",
+                        subtitle = if (state.feed.isEmpty()) {
+                            "Every phone running WallSync will update silently the moment you publish."
+                        } else {
+                            "Try switching back to All Loops or share a new wallpaper."
+                        },
+                        ctaLabel = "Upload Wallpaper",
                         onCtaClick = onGoToUpload
                     )
                 }
             }
 
             else -> {
-                items(state.feed, key = { it.id }) { item ->
+                items(filteredFeed, key = { it.id }) { item ->
                     WallpaperCard(
                         item = item,
                         isActive = item.id == state.activeWallpaperId,
                         isApplying = item.id == state.applyingWallpaperId,
-                        onApplyClick = { onApplyWallpaper(item) },
+                        onPreviewClick = { itemToPreview = item },
                         onReportClick = { itemToReport = item }
                     )
                 }
             }
         }
+    }
+
+    // Full interactive looping preview bottom sheet
+    itemToPreview?.let { previewTarget ->
+        WallpaperPreviewSheet(
+            item = previewTarget,
+            isActive = previewTarget.id == state.activeWallpaperId,
+            isApplying = previewTarget.id == state.applyingWallpaperId,
+            onDismiss = { itemToPreview = null },
+            onApplyClick = {
+                onApplyWallpaper(previewTarget)
+                itemToPreview = null
+            },
+            onReportClick = {
+                val target = previewTarget
+                itemToPreview = null
+                itemToReport = target
+            }
+        )
     }
 
     itemToReport?.let { target ->
@@ -301,54 +386,49 @@ private fun EmptyFeedCard(
     ctaLabel: String,
     onCtaClick: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(ObsidianCard)
-            .border(1.dp, ObsidianOutline.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    GlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 24.dp,
+        contentPadding = 24.dp
     ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(VioletPrimary.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                imageVector = Icons.Rounded.VideoLibrary,
-                contentDescription = null,
-                tint = VioletPrimary,
-                modifier = Modifier.size(28.dp)
+            Box(
+                modifier = Modifier
+                    .size(62.dp)
+                    .clip(CircleShape)
+                    .background(VioletPrimary.copy(alpha = 0.16f))
+                    .border(1.dp, VioletPrimary.copy(alpha = 0.35f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.VideoLibrary,
+                    contentDescription = null,
+                    tint = CyanSecondary,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
             )
-        }
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(
-            onClick = onCtaClick,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = VioletPrimary,
-                contentColor = ObsidianBg
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.size(6.dp))
-            Text(text = ctaLabel, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(20.dp))
+            GradientActionButton(
+                text = ctaLabel,
+                icon = Icons.Rounded.Add,
+                onClick = onCtaClick
+            )
         }
     }
 }
@@ -365,12 +445,15 @@ private fun ReportWallpaperDialog(
         onDismissRequest = onDismiss,
         containerColor = ObsidianCard,
         title = {
-            Text(text = "Report \"$caption\"?")
+            Text(
+                text = "Report \"$caption\"?",
+                style = MaterialTheme.typography.titleLarge
+            )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "This item will be hidden from your feed immediately.",
+                    text = "This wallpaper is hidden from your device immediately.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -379,9 +462,9 @@ private fun ReportWallpaperDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable { selectedReason = reason }
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
@@ -400,12 +483,13 @@ private fun ReportWallpaperDialog(
         confirmButton = {
             Button(
                 onClick = { onSubmit(selectedReason) },
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = ObsidianBg
                 )
             ) {
-                Text("Submit Report")
+                Text("Submit Report", fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

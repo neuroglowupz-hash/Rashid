@@ -1,17 +1,39 @@
 package com.wallsync.livewallpaper.ui.navigation
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -22,14 +44,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.wallsync.livewallpaper.ui.components.AmbientAtmosphere
 import com.wallsync.livewallpaper.ui.screens.GalleryScreen
 import com.wallsync.livewallpaper.ui.screens.SettingsScreen
 import com.wallsync.livewallpaper.ui.screens.UploadScreen
+import com.wallsync.livewallpaper.ui.theme.AccentGradientDiagonal
+import com.wallsync.livewallpaper.ui.theme.CyanSecondary
+import com.wallsync.livewallpaper.ui.theme.GlassBorderGradient
 import com.wallsync.livewallpaper.ui.theme.ObsidianBg
-import com.wallsync.livewallpaper.ui.theme.ObsidianSurface
+import com.wallsync.livewallpaper.ui.theme.ObsidianCardElevated
+import com.wallsync.livewallpaper.ui.theme.ObsidianGlass
 import com.wallsync.livewallpaper.ui.theme.TextSecondary
 import com.wallsync.livewallpaper.ui.theme.VioletContainer
 import com.wallsync.livewallpaper.ui.theme.VioletPrimary
@@ -40,7 +74,7 @@ private enum class WallSyncTab(
     val icon: ImageVector
 ) {
     GALLERY("Feed", Icons.Rounded.AutoAwesomeMosaic),
-    UPLOAD("Upload", Icons.Rounded.AddCircleOutline),
+    UPLOAD("Studio", Icons.Rounded.Add),
     SETTINGS("Sync", Icons.Rounded.Tune)
 }
 
@@ -56,61 +90,209 @@ fun WallSyncApp(viewModel: WallSyncViewModel) {
         }
     }
 
-    Scaffold(
-        containerColor = ObsidianBg,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        bottomBar = {
-            NavigationBar(containerColor = ObsidianSurface) {
-                WallSyncTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = currentTab == tab,
-                        onClick = { currentTab = tab },
-                        icon = { Icon(imageVector = tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = VioletPrimary,
-                            selectedTextColor = VioletPrimary,
-                            indicatorColor = VioletContainer,
-                            unselectedIconColor = TextSecondary,
-                            unselectedTextColor = TextSecondary
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Full-bleed layered OLED atmosphere behind all screens & floating chrome
+        AmbientAtmosphere()
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = 92.dp, start = 20.dp, end = 20.dp)
+                ) { data ->
+                    Snackbar(
+                        containerColor = ObsidianCardElevated,
+                        contentColor = Color.White,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.border(
+                            1.dp,
+                            GlassBorderGradient,
+                            RoundedCornerShape(16.dp)
                         )
-                    )
+                    ) {
+                        Text(
+                            text = data.visuals.message,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        ) { _ ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+            ) {
+                AnimatedContent(
+                    targetState = currentTab,
+                    transitionSpec = {
+                        (fadeIn(animationSpec = tween(220)) +
+                            slideInVertically(animationSpec = tween(220)) { it / 28 })
+                            .togetherWith(fadeOut(animationSpec = tween(150)))
+                    },
+                    label = "tabTransition"
+                ) { tab ->
+                    when (tab) {
+                        WallSyncTab.GALLERY -> GalleryScreen(
+                            state = state,
+                            onActivateWallpaper = viewModel::openWallpaperSetupPicker,
+                            onApplyWallpaper = viewModel::applyCommunityWallpaper,
+                            onReportWallpaper = viewModel::reportWallpaper,
+                            onGoToUpload = { currentTab = WallSyncTab.UPLOAD },
+                            onRetryFeed = viewModel::retryLoadFeed
+                        )
+
+                        WallSyncTab.UPLOAD -> UploadScreen(
+                            state = state,
+                            onVideoPicked = viewModel::onVideoPicked,
+                            onClearVideo = viewModel::clearSelectedVideo,
+                            onCaptionChanged = viewModel::onCaptionChanged,
+                            onUploadClick = viewModel::uploadSelectedVideo,
+                            onApplyLocallyClick = viewModel::applySelectedVideoLocally
+                        )
+
+                        WallSyncTab.SETTINGS -> SettingsScreen(
+                            state = state,
+                            onActivateWallpaper = viewModel::openWallpaperSetupPicker,
+                            onToggleAutoUpdate = viewModel::setAutoUpdateEnabled,
+                            onToggleWifiOnly = viewModel::setWifiOnlyDownloads,
+                            onClearCache = viewModel::clearCachedVideos
+                        )
+                    }
                 }
             }
         }
-    ) { innerPadding ->
+
+        // Floating frosted-glass pill dock hovering cleanly above the system nav bar
+        FloatingNavigationDock(
+            currentTab = currentTab,
+            onTabSelected = { currentTab = it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 14.dp)
+        )
+    }
+}
+
+@Composable
+private fun FloatingNavigationDock(
+    currentTab: WallSyncTab,
+    onTabSelected: (WallSyncTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val dockShape = RoundedCornerShape(50)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(66.dp)
+            .clip(dockShape)
+            .background(ObsidianGlass)
+            .border(1.dp, GlassBorderGradient, dockShape)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DockTabItem(
+            tab = WallSyncTab.GALLERY,
+            selected = currentTab == WallSyncTab.GALLERY,
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onTabSelected(WallSyncTab.GALLERY)
+            },
+            modifier = Modifier.weight(1f)
+        )
+
+        // Elevated signature gradient center Studio button
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+                .padding(horizontal = 8.dp)
+                .size(50.dp)
+                .clip(CircleShape)
+                .background(AccentGradientDiagonal)
+                .border(
+                    width = if (currentTab == WallSyncTab.UPLOAD) 2.dp else 1.dp,
+                    color = if (currentTab == WallSyncTab.UPLOAD) Color.White else Color.White.copy(alpha = 0.28f),
+                    shape = CircleShape
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTabSelected(WallSyncTab.UPLOAD)
+                },
+            contentAlignment = Alignment.Center
         ) {
-            when (currentTab) {
-                WallSyncTab.GALLERY -> GalleryScreen(
-                    state = state,
-                    onActivateWallpaper = viewModel::openWallpaperSetupPicker,
-                    onApplyWallpaper = viewModel::applyCommunityWallpaper,
-                    onReportWallpaper = viewModel::reportWallpaper,
-                    onGoToUpload = { currentTab = WallSyncTab.UPLOAD },
-                    onRetryFeed = viewModel::retryLoadFeed
-                )
-
-                WallSyncTab.UPLOAD -> UploadScreen(
-                    state = state,
-                    onVideoPicked = viewModel::onVideoPicked,
-                    onClearVideo = viewModel::clearSelectedVideo,
-                    onCaptionChanged = viewModel::onCaptionChanged,
-                    onUploadClick = viewModel::uploadSelectedVideo,
-                    onApplyLocallyClick = viewModel::applySelectedVideoLocally
-                )
-
-                WallSyncTab.SETTINGS -> SettingsScreen(
-                    state = state,
-                    onActivateWallpaper = viewModel::openWallpaperSetupPicker,
-                    onToggleAutoUpdate = viewModel::setAutoUpdateEnabled,
-                    onToggleWifiOnly = viewModel::setWifiOnlyDownloads,
-                    onClearCache = viewModel::clearCachedVideos
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "Upload live wallpaper",
+                tint = ObsidianBg,
+                modifier = Modifier.size(26.dp)
+            )
         }
+
+        DockTabItem(
+            tab = WallSyncTab.SETTINGS,
+            selected = currentTab == WallSyncTab.SETTINGS,
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onTabSelected(WallSyncTab.SETTINGS)
+            },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun DockTabItem(
+    tab: WallSyncTab,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) VioletContainer.copy(alpha = 0.9f) else Color.Transparent,
+        animationSpec = tween(200),
+        label = "dockBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) CyanSecondary else TextSecondary,
+        animationSpec = tween(200),
+        label = "dockContent"
+    )
+
+    Row(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(50))
+            .background(bgColor)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = tab.icon,
+            contentDescription = tab.label,
+            tint = contentColor,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = tab.label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) Color.White else contentColor
+        )
     }
 }

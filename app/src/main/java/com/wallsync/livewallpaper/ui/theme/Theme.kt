@@ -20,8 +20,11 @@ private val WallSyncDarkColors = darkColorScheme(
     surfaceVariant = ObsidianCard,
     onSurfaceVariant = TextSecondary,
     outline = ObsidianOutline,
+    outlineVariant = ObsidianHairline,
     error = CoralError,
-    onError = ObsidianBg
+    onError = ObsidianBg,
+    errorContainer = CoralContainer,
+    onErrorContainer = CoralError
 )
 
 @Composable
