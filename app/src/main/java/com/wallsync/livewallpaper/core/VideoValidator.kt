@@ -15,19 +15,30 @@ data class ValidatedVideo(
     val durationMs: Long,
     val fileSizeBytes: Long,
     val width: Int,
-    val height: Int
+    val height: Int,
+    /**
+     * Null when the video meets community cloud upload rules (MP4/WebM, <= 15s, <= 20 MB).
+     * Non-null explains why cloud broadcasting is disabled while local wallpaper use still works!
+     */
+    val cloudIneligibleReason: String? = null
 ) {
+    val isCloudEligible: Boolean
+        get() = cloudIneligibleReason == null
+
     val extension: String
         get() = when {
-            mimeType.equals("video/webm", ignoreCase = true) -> "webm"
+            mimeType.contains("webm", ignoreCase = true) || displayName.endsWith(".webm", true) -> "webm"
+            mimeType.contains("quicktime", ignoreCase = true) || displayName.endsWith(".mov", true) -> "mov"
+            mimeType.contains("matroska", ignoreCase = true) || displayName.endsWith(".mkv", true) -> "mkv"
+            mimeType.contains("3gpp", ignoreCase = true) || displayName.endsWith(".3gp", true) -> "3gp"
             else -> "mp4"
         }
 
     val formattedDuration: String
-        get() = formatDuration(durationMs)
+        get() = if (durationMs > 0L) formatDuration(durationMs) else "Auto"
 
     val formattedSize: String
-        get() = formatFileSize(fileSizeBytes)
+        get() = if (fileSizeBytes > 0L) formatFileSize(fileSizeBytes) else "Auto"
 
     companion object {
         fun formatDuration(ms: Long): String {
@@ -55,7 +66,8 @@ sealed interface VideoValidationResult {
 object VideoValidator {
 
     /**
-     * Pure validation rule shared by runtime checks and unit tests.
+     * Pure cloud-upload constraint check shared by runtime checks and unit tests.
+     * Local wallpapers bypass these limits so users can set any video from their phone.
      */
     fun checkConstraints(
         mimeType: String?,
@@ -63,77 +75,116 @@ object VideoValidator {
         fileSizeBytes: Long
     ): String? {
         if (mimeType == null || mimeType.lowercase(Locale.US) !in Constants.ALLOWED_VIDEO_MIME_TYPES) {
-            return "Only MP4 and WebM videos are supported."
+            return "Cloud upload supports MP4/WebM only (still works locally!)."
         }
         if (fileSizeBytes <= 0L) {
-            return "Could not determine video file size."
+            return "Could not verify file size for cloud upload (still works locally!)."
         }
         if (fileSizeBytes > Constants.MAX_VIDEO_SIZE_BYTES) {
             val actualMb = ValidatedVideo.formatFileSize(fileSizeBytes)
-            return "Video is $actualMb. Maximum allowed size is 20 MB."
+            return "Video is $actualMb (cloud max is 20 MB — still works locally!)."
         }
         if (durationMs <= 0L) {
-            return "Could not read video duration."
+            return "Could not verify duration for cloud upload (still works locally!)."
         }
         if (durationMs > Constants.MAX_VIDEO_DURATION_MS) {
             val actualSec = ValidatedVideo.formatDuration(durationMs)
-            return "Video is $actualSec long. Maximum allowed duration is 15 seconds."
+            return "Video is $actualSec (cloud max is 15s — still works locally!)."
         }
         return null
     }
 
+    /**
+     * Inspects a picked video URI permissively so local wallpapers ALWAYS load even when
+     * they exceed cloud limits, use .mov/.mkv, or come from providers lacking size/duration metadata.
+     */
     suspend fun validate(context: Context, uri: Uri): VideoValidationResult =
         withContext(Dispatchers.IO) {
             val resolver = context.contentResolver
-            val mimeType = resolver.getType(uri)
+            val mimeType = runCatching { resolver.getType(uri) }.getOrNull()
             val (displayName, reportedSize) = queryDisplayNameAndSize(context, uri)
+
+            var durationMs = 0L
+            var width = 0
+            var height = 0
+            var metaMime: String? = null
 
             val retriever = MediaMetadataRetriever()
             try {
-                retriever.setDataSource(context, uri)
-                val durationMs = retriever
-                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    ?.toLongOrNull() ?: 0L
-                val width = retriever
-                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-                    ?.toIntOrNull() ?: 0
-                val height = retriever
-                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-                    ?.toIntOrNull() ?: 0
-                val effectiveSize = if (reportedSize > 0L) {
-                    reportedSize
-                } else {
-                    resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-                }
-                val resolvedMime = mimeType
-                    ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
-                    ?: inferMimeFromName(displayName)
+                val configured = runCatching {
+                    retriever.setDataSource(context, uri)
+                }.isSuccess || runCatching {
+                    resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                        if (afd.declaredLength >= 0L) {
+                            retriever.setDataSource(afd.fileDescriptor, afd.startOffset, afd.declaredLength)
+                        } else {
+                            retriever.setDataSource(afd.fileDescriptor)
+                        }
+                    } != null
+                }.getOrDefault(false)
 
-                val error = checkConstraints(resolvedMime, durationMs, effectiveSize)
-                if (error != null) {
-                    VideoValidationResult.Invalid(error)
-                } else {
-                    VideoValidationResult.Valid(
-                        ValidatedVideo(
-                            uri = uri,
-                            displayName = displayName,
-                            mimeType = resolvedMime!!,
-                            durationMs = durationMs,
-                            fileSizeBytes = effectiveSize,
-                            width = width,
-                            height = height
-                        )
-                    )
+                if (configured) {
+                    durationMs = retriever
+                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull() ?: 0L
+                    width = retriever
+                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                        ?.toIntOrNull() ?: 0
+                    height = retriever
+                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                        ?.toIntOrNull() ?: 0
+                    metaMime = retriever
+                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
                 }
-            } catch (e: Exception) {
-                VideoValidationResult.Invalid("Unable to inspect video: ${e.localizedMessage ?: "unsupported format"}")
             } finally {
                 runCatching { retriever.release() }
             }
+
+            val effectiveSize = if (reportedSize > 0L) {
+                reportedSize
+            } else {
+                runCatching {
+                    resolver.openAssetFileDescriptor(uri, "r")?.use {
+                        val len = it.length
+                        if (len > 0L) len else 0L
+                    } ?: 0L
+                }.getOrDefault(0L)
+            }
+
+            // Confirm the stream is actually readable before accepting the URI.
+            val canOpenStream = runCatching {
+                resolver.openInputStream(uri)?.use { true } ?: false
+            }.getOrDefault(false)
+
+            if (!canOpenStream) {
+                return@withContext VideoValidationResult.Invalid(
+                    "Could not open this video file. Try selecting it via Browse Files."
+                )
+            }
+
+            val resolvedMime = mimeType
+                ?: metaMime
+                ?: inferMimeFromName(displayName)
+                ?: "video/mp4"
+
+            val cloudError = checkConstraints(resolvedMime, durationMs, effectiveSize)
+
+            VideoValidationResult.Valid(
+                ValidatedVideo(
+                    uri = uri,
+                    displayName = displayName,
+                    mimeType = resolvedMime,
+                    durationMs = durationMs,
+                    fileSizeBytes = effectiveSize,
+                    width = width,
+                    height = height,
+                    cloudIneligibleReason = cloudError
+                )
+            )
         }
 
     private fun queryDisplayNameAndSize(context: Context, uri: Uri): Pair<String, Long> {
-        var name = "wallpaper_${System.currentTimeMillis()}.mp4"
+        var name = "Local_Wallpaper_${System.currentTimeMillis() % 10000}.mp4"
         var size = -1L
         runCatching {
             context.contentResolver.query(
@@ -162,6 +213,9 @@ object VideoValidator {
         return when {
             name.endsWith(".webm", ignoreCase = true) -> "video/webm"
             name.endsWith(".mp4", ignoreCase = true) -> "video/mp4"
+            name.endsWith(".mov", ignoreCase = true) -> "video/quicktime"
+            name.endsWith(".mkv", ignoreCase = true) -> "video/x-matroska"
+            name.endsWith(".3gp", ignoreCase = true) -> "video/3gpp"
             else -> null
         }
     }

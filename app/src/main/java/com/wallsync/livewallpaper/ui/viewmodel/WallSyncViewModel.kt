@@ -1,6 +1,7 @@
 package com.wallsync.livewallpaper.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,11 +27,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 
 data class WallSyncUiState(
     val isServiceActive: Boolean = false,
     val isFirebaseConfigured: Boolean = false,
+    val localWallpapers: List<WallpaperItem> = emptyList(),
     val feed: List<WallpaperItem> = emptyList(),
     val isFeedLoading: Boolean = true,
     val feedError: String? = null,
@@ -42,6 +45,7 @@ data class WallSyncUiState(
     val wifiOnlyDownloads: Boolean = false,
     val cacheSizeBytes: Long = 0L,
     val applyingWallpaperId: String? = null,
+    val isApplyingLocal: Boolean = false,
     val selectedVideo: ValidatedVideo? = null,
     val validationError: String? = null,
     val caption: String = "",
@@ -65,7 +69,7 @@ class WallSyncViewModel(application: Application) : AndroidViewModel(application
     )
     val uiState: StateFlow<WallSyncUiState> = _uiState.asStateFlow()
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var reportedIds: Set<String> = emptySet()
@@ -88,10 +92,10 @@ class WallSyncViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun openWallpaperSetupPicker() {
-        val launched = WallpaperActivationHelper.launchLiveWallpaperPicker(appContext)
+    fun openWallpaperSetupPicker(hostContext: Context = appContext) {
+        val launched = WallpaperActivationHelper.launchLiveWallpaperPicker(hostContext)
         if (!launched) {
-            emitMessage("This device does not expose a live wallpaper picker.")
+            emitMessage("Open Settings → Wallpaper → Live Wallpapers → WallSync.")
         }
     }
 
@@ -128,6 +132,29 @@ class WallSyncViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * One-tap flow from the Feed/Home screen: picks a local video, saves it immediately
+     * to My Local Wallpapers, activates it in DataStore + BroadcastReceiver, and opens
+     * the system live wallpaper picker if WallSync isn't active yet.
+     */
+    fun quickAddAndApplyLocalVideo(uri: Uri?, hostContext: Context) {
+        if (uri == null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isApplyingLocal = true) }
+            try {
+                val result = VideoValidator.validate(appContext, uri)
+                if (result is VideoValidationResult.Invalid) {
+                    emitMessage(result.reason)
+                    return@launch
+                }
+                val video = (result as VideoValidationResult.Valid).video
+                saveAndActivateLocalVideo(video = video, caption = video.displayName, hostContext = hostContext)
+            } finally {
+                _uiState.update { it.copy(isApplyingLocal = false) }
+            }
+        }
+    }
+
     fun clearSelectedVideo() {
         _uiState.update {
             it.copy(
@@ -147,6 +174,10 @@ class WallSyncViewModel(application: Application) : AndroidViewModel(application
         val video = _uiState.value.selectedVideo ?: return
         if (!repository.isFirebaseConfigured) {
             emitMessage("Add app/google-services.json to upload to the community feed.")
+            return
+        }
+        if (!video.isCloudEligible) {
+            emitMessage(video.cloudIneligibleReason ?: "This video can only be applied locally.")
             return
         }
 
@@ -210,46 +241,138 @@ class WallSyncViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * Allows testing DynamicLiveWallpaperService immediately with any picked video,
-     * even before Firebase is linked.
+     * Saves the selected video permanently to My Local Wallpapers, activates it immediately,
+     * and opens the Android live wallpaper picker automatically if WallSync is not active yet.
      */
-    fun applySelectedVideoLocally() {
+    fun applySelectedVideoLocally(hostContext: Context) {
         val video = _uiState.value.selectedVideo ?: return
-        val localId = "local_${UUID.randomUUID().toString().take(8)}"
-        val caption = _uiState.value.caption.ifBlank { video.displayName }
+        val caption = _uiState.value.caption.ifBlank { video.displayName.substringBeforeLast('.') }
 
         viewModelScope.launch {
+            _uiState.update { it.copy(isApplyingLocal = true) }
             try {
-                val copied = cacheManager.copyLocalVideo(
-                    uri = video.uri,
-                    wallpaperId = localId,
-                    extension = video.extension
-                )
-                preferences.setActiveWallpaper(
-                    videoPath = copied.absolutePath,
-                    wallpaperId = localId,
-                    caption = caption
-                )
-                WallpaperActivationHelper.notifyWallpaperUpdated(
-                    context = appContext,
-                    videoPath = copied.absolutePath,
-                    wallpaperId = localId
-                )
-                _uiState.update {
-                    it.copy(cacheSizeBytes = cacheManager.totalCacheSizeBytes())
-                }
-                if (WallpaperActivationHelper.isServiceActive(appContext)) {
-                    emitMessage("Applied locally! Your live wallpaper updated.")
-                } else {
-                    emitMessage("Saved locally! Tap 'Set as Live Wallpaper' to activate.")
-                }
-            } catch (e: Exception) {
-                emitMessage("Could not apply video locally: ${e.localizedMessage}")
+                saveAndActivateLocalVideo(video = video, caption = caption, hostContext = hostContext)
+            } finally {
+                _uiState.update { it.copy(isApplyingLocal = false) }
             }
         }
     }
 
-    fun applyCommunityWallpaper(item: WallpaperItem) {
+    private suspend fun saveAndActivateLocalVideo(
+        video: ValidatedVideo,
+        caption: String,
+        hostContext: Context
+    ) {
+        try {
+            val localId = "local_${UUID.randomUUID().toString().take(8)}"
+            val copied = cacheManager.copyToLocalLibrary(
+                uri = video.uri,
+                wallpaperId = localId,
+                extension = video.extension
+            )
+            val savedItem = WallpaperItem(
+                id = localId,
+                videoUrl = Uri.fromFile(copied).toString(),
+                uploadedBy = "local",
+                timestamp = System.currentTimeMillis(),
+                caption = caption.ifBlank { "My Local Loop" },
+                fileName = copied.name,
+                mimeType = video.mimeType,
+                durationMs = video.durationMs,
+                fileSizeBytes = copied.length(),
+                status = "local"
+            )
+
+            preferences.saveLocalWallpaper(savedItem)
+            preferences.setActiveWallpaper(
+                videoPath = copied.absolutePath,
+                wallpaperId = localId,
+                caption = savedItem.caption
+            )
+            WallpaperActivationHelper.notifyWallpaperUpdated(
+                context = appContext,
+                videoPath = copied.absolutePath,
+                wallpaperId = localId
+            )
+
+            _uiState.update {
+                it.copy(
+                    cacheSizeBytes = cacheManager.totalCacheSizeBytes(),
+                    activeVideoPath = copied.absolutePath,
+                    activeWallpaperId = localId,
+                    activeCaption = savedItem.caption
+                )
+            }
+
+            if (WallpaperActivationHelper.isServiceActive(appContext)) {
+                emitMessage("Live wallpaper updated to \"${savedItem.caption}\"!")
+            } else {
+                val launched = WallpaperActivationHelper.launchLiveWallpaperPicker(hostContext)
+                if (launched) {
+                    emitMessage("Saved! Tap \"Set wallpaper\" to turn on WallSync.")
+                } else {
+                    emitMessage("Saved! Enable WallSync in Settings → Wallpaper → Live Wallpapers.")
+                }
+            }
+        } catch (e: Exception) {
+            emitMessage("Could not add local video: ${e.localizedMessage ?: "read error"}")
+        }
+    }
+
+    fun applyWallpaper(item: WallpaperItem, hostContext: Context) {
+        if (item.status == "local") {
+            applySavedLocalWallpaper(item, hostContext)
+        } else {
+            applyCommunityWallpaper(item, hostContext)
+        }
+    }
+
+    private fun applySavedLocalWallpaper(item: WallpaperItem, hostContext: Context) {
+        viewModelScope.launch {
+            val filePath = item.videoUrl.removePrefix("file://")
+            val file = File(filePath)
+            if (!file.exists() || file.length() == 0L) {
+                preferences.removeLocalWallpaper(item.id)
+                emitMessage("That local file is no longer available.")
+                return@launch
+            }
+            preferences.setActiveWallpaper(
+                videoPath = file.absolutePath,
+                wallpaperId = item.id,
+                caption = item.caption
+            )
+            WallpaperActivationHelper.notifyWallpaperUpdated(
+                context = appContext,
+                videoPath = file.absolutePath,
+                wallpaperId = item.id
+            )
+            if (WallpaperActivationHelper.isServiceActive(appContext)) {
+                emitMessage("Switched live wallpaper to \"${item.caption}\"")
+            } else {
+                val launched = WallpaperActivationHelper.launchLiveWallpaperPicker(hostContext)
+                if (!launched) {
+                    emitMessage("Selected! Enable WallSync in system Live Wallpapers.")
+                }
+            }
+        }
+    }
+
+    fun deleteLocalWallpaper(item: WallpaperItem) {
+        viewModelScope.launch {
+            preferences.removeLocalWallpaper(item.id)
+            preferences.clearActiveWallpaperIfMatches(item.id)
+            cacheManager.deleteFileIfExists(item.videoUrl)
+            // Notify active engine so it cleanly falls back to the bundled ambient loop.
+            WallpaperActivationHelper.notifyWallpaperUpdated(
+                context = appContext,
+                videoPath = "",
+                wallpaperId = ""
+            )
+            emitMessage("Removed local wallpaper.")
+        }
+    }
+
+    private fun applyCommunityWallpaper(item: WallpaperItem, hostContext: Context) {
         viewModelScope.launch {
             _uiState.update { it.copy(applyingWallpaperId = item.id) }
             try {
@@ -274,10 +397,13 @@ class WallSyncViewModel(application: Application) : AndroidViewModel(application
                         cacheSizeBytes = cacheManager.totalCacheSizeBytes()
                     )
                 }
-                emitMessage("Applied \"${item.caption.ifBlank { "Community Wallpaper" }}\"")
+                if (WallpaperActivationHelper.isServiceActive(appContext)) {
+                    emitMessage("Applied \"${item.caption.ifBlank { "Community Wallpaper" }}\"")
+                } else {
+                    WallpaperActivationHelper.launchLiveWallpaperPicker(hostContext)
+                }
             } catch (e: Exception) {
                 _uiState.update { it.copy(applyingWallpaperId = null) }
-                // Enqueue WorkManager retry as fallback for flaky networks
                 WallpaperDownloadWorker.enqueue(
                     context = appContext,
                     wallpaperId = item.id,
@@ -334,14 +460,16 @@ class WallSyncViewModel(application: Application) : AndroidViewModel(application
     fun clearCachedVideos() {
         viewModelScope.launch {
             val activePath = _uiState.value.activeVideoPath
-            val keepFile = activePath?.let { java.io.File(it) }?.takeIf { it.exists() }
+            val keepFile = activePath?.let { File(it) }?.takeIf {
+                it.exists() && it.parentFile?.name == Constants.CACHE_DIR_NAME
+            }
             if (keepFile != null) {
                 cacheManager.pruneOldVideos(keepFile = keepFile)
             } else {
                 cacheManager.clearAll()
             }
             _uiState.update { it.copy(cacheSizeBytes = cacheManager.totalCacheSizeBytes()) }
-            emitMessage("Cleaned up unused wallpaper cache.")
+            emitMessage("Cleaned up unused remote cache (local library kept).")
         }
     }
 
@@ -357,6 +485,7 @@ class WallSyncViewModel(application: Application) : AndroidViewModel(application
                 reportedIds = prefs.reportedIds
                 _uiState.update {
                     it.copy(
+                        localWallpapers = prefs.localWallpapers,
                         activeVideoPath = prefs.activeVideoPath,
                         activeWallpaperId = prefs.activeWallpaperId,
                         activeCaption = prefs.activeCaption,
@@ -394,10 +523,6 @@ class WallSyncViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /**
-     * Real-time Firestore listener while the app is open so a newly uploaded wallpaper
-     * begins downloading immediately without waiting for FCM delivery.
-     */
     private fun observeLatestForForegroundAutoSync() {
         viewModelScope.launch {
             repository.observeLatest()

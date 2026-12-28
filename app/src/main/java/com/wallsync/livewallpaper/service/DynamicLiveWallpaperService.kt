@@ -5,9 +5,6 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Shader
 import android.net.Uri
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
@@ -19,6 +16,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import com.wallsync.livewallpaper.R
 import com.wallsync.livewallpaper.core.Constants
 import com.wallsync.livewallpaper.core.WallpaperPreferences
 import kotlinx.coroutines.CoroutineScope
@@ -34,10 +32,11 @@ import java.util.concurrent.CopyOnWriteArraySet
 /**
  * Single persistent Live Wallpaper service powered by Media3 ExoPlayer.
  *
- * Because Android forbids apps from silently changing the active WallpaperService without
- * user confirmation, this engine binds once to the system surface and hot-swaps its
- * local ExoPlayer media source whenever DataStore or [Constants.ACTION_WALLPAPER_UPDATED]
- * reports a newly downloaded video file.
+ * IMPORTANT: This engine NEVER calls [SurfaceHolder.lockCanvas] on the wallpaper surface.
+ * Calling lockCanvas() permanently binds the CPU Canvas BufferQueue producer on Android,
+ * which causes MediaCodec/ExoPlayer video attachment to fail silently with a black/frozen screen.
+ * When no custom video is saved (or a file fails to decode), it seamlessly plays the bundled
+ * ambient loop (`res/raw/default_ambient.mp4`) through ExoPlayer instead.
  */
 @OptIn(UnstableApi::class)
 class DynamicLiveWallpaperService : WallpaperService() {
@@ -71,33 +70,42 @@ class DynamicLiveWallpaperService : WallpaperService() {
 
         private var exoPlayer: ExoPlayer? = null
         private var currentHolder: SurfaceHolder? = null
-        private var currentVideoPath: String? = null
+        private var attachedHolder: SurfaceHolder? = null
+        private var currentSourceUri: String? = null
+        private var desiredVideoPath: String? = null
         private var isEngineVisible: Boolean = false
         private var receiverRegistered: Boolean = false
         private var observeJob: Job? = null
+
+        private val defaultAmbientUri: String by lazy {
+            "android.resource://${applicationContext.packageName}/${R.raw.default_ambient}"
+        }
 
         private val updateReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action != Constants.ACTION_WALLPAPER_UPDATED) return
                 val updatedPath = intent.getStringExtra(Constants.EXTRA_VIDEO_PATH)
-                if (!updatedPath.isNullOrBlank()) {
-                    engineScope.launch {
-                        applyVideoPath(updatedPath, forceReload = true)
-                    }
+                engineScope.launch {
+                    desiredVideoPath = updatedPath
+                    applyDesiredSource(forceReload = true)
                 }
             }
         }
 
         private val playerListener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                // Avoid frozen black frame or crash if a file is corrupted or codec fails.
-                drawFallbackBackdrop(currentHolder)
+                // If the custom video fails to decode, recover cleanly with the bundled ambient loop.
+                if (currentSourceUri != defaultAmbientUri) {
+                    loadSourceUri(defaultAmbientUri, forceReload = true)
+                }
             }
         }
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             currentHolder = surfaceHolder
+            // Read synchronously so the first frame uses the saved video with zero async race.
+            desiredVideoPath = preferences.getActiveVideoPathSync()
             registerUpdateReceiver()
             startObservingPreferences()
         }
@@ -105,8 +113,10 @@ class DynamicLiveWallpaperService : WallpaperService() {
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             currentHolder = holder
-            drawFallbackBackdrop(holder)
-            attachOrRestorePlayer(holder)
+            if (desiredVideoPath == null) {
+                desiredVideoPath = preferences.getActiveVideoPathSync()
+            }
+            applyDesiredSource(forceReload = true)
         }
 
         override fun onSurfaceChanged(
@@ -117,14 +127,15 @@ class DynamicLiveWallpaperService : WallpaperService() {
         ) {
             super.onSurfaceChanged(holder, format, width, height)
             currentHolder = holder
-            exoPlayer?.let { player ->
+            val player = exoPlayer
+            if (player != null) {
                 player.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
-                if (holder.surface?.isValid == true) {
+                if (attachedHolder !== holder && holder.surface?.isValid == true) {
                     player.setVideoSurfaceHolder(holder)
+                    attachedHolder = holder
                 }
-            } ?: run {
-                drawFallbackBackdrop(holder)
-                attachOrRestorePlayer(holder)
+            } else {
+                applyDesiredSource(forceReload = true)
             }
         }
 
@@ -134,14 +145,14 @@ class DynamicLiveWallpaperService : WallpaperService() {
             val player = exoPlayer
             if (visible) {
                 if (player == null) {
-                    currentHolder?.let { attachOrRestorePlayer(it) }
+                    applyDesiredSource(forceReload = true)
                 } else {
-                    if (player.playbackState == Player.STATE_IDLE && hasValidVideo(currentVideoPath)) {
+                    if (player.playbackState == Player.STATE_IDLE) {
                         player.prepare()
                     }
                     player.playWhenReady = true
                 }
-            } else {
+            } else if (!isPreview) {
                 // Pause decoding immediately when home/lock screen is hidden to save battery.
                 player?.playWhenReady = false
                 player?.pause()
@@ -150,15 +161,13 @@ class DynamicLiveWallpaperService : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
-            exoPlayer?.let { player ->
-                player.playWhenReady = false
-                player.pause()
-                player.clearVideoSurfaceHolder(holder)
+            if (attachedHolder === holder) {
+                runCatching { exoPlayer?.clearVideoSurfaceHolder(holder) }
+                attachedHolder = null
             }
-            if (currentHolder == holder) {
+            if (currentHolder === holder) {
                 currentHolder = null
             }
-            // Release decoder immediately on surface destruction to prevent codec leaks.
             releasePlayer()
         }
 
@@ -172,7 +181,7 @@ class DynamicLiveWallpaperService : WallpaperService() {
         }
 
         fun handleMemoryPressure() {
-            if (!isEngineVisible) {
+            if (!isEngineVisible && !isPreview) {
                 releasePlayer()
             }
         }
@@ -183,57 +192,53 @@ class DynamicLiveWallpaperService : WallpaperService() {
                 preferences.activeVideoPathFlow
                     .distinctUntilChanged()
                     .collect { path ->
-                        applyVideoPath(path, forceReload = false)
+                        desiredVideoPath = path
+                        applyDesiredSource(forceReload = false)
                     }
             }
         }
 
-        private fun applyVideoPath(path: String?, forceReload: Boolean) {
-            if (!hasValidVideo(path)) {
-                currentVideoPath = null
-                releasePlayer()
-                drawFallbackBackdrop(currentHolder)
-                return
-            }
+        private fun applyDesiredSource(forceReload: Boolean) {
+            val targetUri = resolvePlayableUri(desiredVideoPath)
+            loadSourceUri(targetUri, forceReload)
+        }
 
-            if (!forceReload && path == currentVideoPath && exoPlayer != null) {
-                return
+        private fun resolvePlayableUri(path: String?): String {
+            if (!path.isNullOrBlank()) {
+                val file = File(path.removePrefix("file://"))
+                if (file.exists() && file.isFile && file.length() > 0L) {
+                    return Uri.fromFile(file).toString()
+                }
             }
+            return defaultAmbientUri
+        }
 
-            currentVideoPath = path
+        private fun loadSourceUri(uriString: String, forceReload: Boolean) {
             val holder = currentHolder ?: return
             if (holder.surface?.isValid != true) return
 
-            val player = ensurePlayer(holder)
-            val fileUri = Uri.fromFile(File(path!!))
-            val mediaItem = MediaItem.fromUri(fileUri)
-
-            player.setMediaItem(mediaItem)
-            player.prepare()
-            player.playWhenReady = isEngineVisible
-        }
-
-        private fun attachOrRestorePlayer(holder: SurfaceHolder) {
-            val path = currentVideoPath
-            if (!hasValidVideo(path)) {
-                drawFallbackBackdrop(holder)
+            if (!forceReload && uriString == currentSourceUri && exoPlayer != null) {
+                exoPlayer?.playWhenReady = shouldPlayNow()
                 return
             }
-            if (holder.surface?.isValid != true) return
 
+            currentSourceUri = uriString
             val player = ensurePlayer(holder)
-            if (player.currentMediaItem == null || player.playbackState == Player.STATE_IDLE) {
-                player.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path!!))))
-                player.prepare()
-            }
-            player.playWhenReady = isEngineVisible
+            player.setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
+            player.prepare()
+            player.playWhenReady = shouldPlayNow()
+        }
+
+        private fun shouldPlayNow(): Boolean {
+            return isEngineVisible || isPreview
         }
 
         private fun ensurePlayer(holder: SurfaceHolder): ExoPlayer {
             exoPlayer?.let { existing ->
                 existing.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
-                if (holder.surface?.isValid == true) {
+                if (attachedHolder !== holder && holder.surface?.isValid == true) {
                     existing.setVideoSurfaceHolder(holder)
+                    attachedHolder = holder
                 }
                 return existing
             }
@@ -248,6 +253,7 @@ class DynamicLiveWallpaperService : WallpaperService() {
                     addListener(playerListener)
                     if (holder.surface?.isValid == true) {
                         setVideoSurfaceHolder(holder)
+                        attachedHolder = holder
                     }
                     exoPlayer = this
                 }
@@ -256,7 +262,8 @@ class DynamicLiveWallpaperService : WallpaperService() {
         private fun releasePlayer() {
             exoPlayer?.let { player ->
                 player.removeListener(playerListener)
-                currentHolder?.let { runCatching { player.clearVideoSurfaceHolder(it) } }
+                attachedHolder?.let { runCatching { player.clearVideoSurfaceHolder(it) } }
+                attachedHolder = null
                 runCatching {
                     player.stop()
                     player.clearMediaItems()
@@ -264,47 +271,7 @@ class DynamicLiveWallpaperService : WallpaperService() {
                 }
             }
             exoPlayer = null
-        }
-
-        private fun hasValidVideo(path: String?): Boolean {
-            if (path.isNullOrBlank()) return false
-            val file = File(path)
-            return file.exists() && file.isFile && file.length() > 0L
-        }
-
-        /**
-         * Renders a tasteful deep-space gradient when no video is synced yet or playback fails.
-         */
-        private fun drawFallbackBackdrop(holder: SurfaceHolder?) {
-            if (holder == null) return
-            val surface = holder.surface ?: return
-            if (!surface.isValid) return
-
-            val canvas = runCatching { holder.lockCanvas() }.getOrNull() ?: return
-            try {
-                val width = canvas.width.toFloat()
-                val height = canvas.height.toFloat()
-                val gradient = LinearGradient(
-                    0f, 0f, width, height,
-                    intArrayOf(0xFF090B14.toInt(), 0xFF1A1542.toInt(), 0xFF0D2537.toInt()),
-                    floatArrayOf(0f, 0.55f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = gradient }
-                canvas.drawRect(0f, 0f, width, height, bgPaint)
-
-                val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0x337C6BFF
-                }
-                canvas.drawCircle(width * 0.72f, height * 0.28f, width * 0.42f, glowPaint)
-
-                val cyanGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0x222DE2E6
-                }
-                canvas.drawCircle(width * 0.22f, height * 0.76f, width * 0.36f, cyanGlow)
-            } finally {
-                runCatching { holder.unlockCanvasAndPost(canvas) }
-            }
+            currentSourceUri = null
         }
 
         private fun registerUpdateReceiver() {

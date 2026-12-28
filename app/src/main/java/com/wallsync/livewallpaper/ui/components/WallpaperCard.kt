@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +47,7 @@ import com.wallsync.livewallpaper.ui.theme.EmeraldActive
 import com.wallsync.livewallpaper.ui.theme.ObsidianCard
 import com.wallsync.livewallpaper.ui.theme.TextMuted
 import com.wallsync.livewallpaper.ui.theme.VioletPrimary
+import java.io.File
 
 @Composable
 fun WallpaperCard(
@@ -54,9 +56,17 @@ fun WallpaperCard(
     isApplying: Boolean,
     onPreviewClick: () -> Unit,
     onReportClick: () -> Unit,
+    onDeleteClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isLocal = item.status == "local"
+    val imageModelData: Any = if (isLocal) {
+        File(item.videoUrl.removePrefix("file://"))
+    } else {
+        item.videoUrl
+    }
+
     val shape = RoundedCornerShape(22.dp)
     val borderBrush = if (isActive) {
         Brush.linearGradient(
@@ -77,10 +87,10 @@ fun WallpaperCard(
             .border(width = if (isActive) 1.5.dp else 1.dp, brush = borderBrush, shape = shape)
             .clickable(enabled = !isApplying, onClick = onPreviewClick)
     ) {
-        // Video frame thumbnail via Coil VideoFrameDecoder
+        // Video frame thumbnail via Coil VideoFrameDecoder (works for both local File and remote URL)
         AsyncImage(
             model = ImageRequest.Builder(context)
-                .data(item.videoUrl)
+                .data(imageModelData)
                 .videoFrameMillis(500)
                 .crossfade(true)
                 .build(),
@@ -89,7 +99,6 @@ fun WallpaperCard(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Cinematic dual scrim preserving crisp contrast for floating glass labels
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -103,7 +112,6 @@ fun WallpaperCard(
                 )
         )
 
-        // Top overlay row: pulsing LIVE badge or duration pill + subtle report button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -157,7 +165,9 @@ fun WallpaperCard(
             }
 
             IconButton(
-                onClick = onReportClick,
+                onClick = {
+                    if (isLocal && onDeleteClick != null) onDeleteClick() else onReportClick()
+                },
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
@@ -165,15 +175,14 @@ fun WallpaperCard(
                     .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Flag,
-                    contentDescription = "Report wallpaper",
+                    imageVector = if (isLocal) Icons.Rounded.DeleteOutline else Icons.Rounded.Flag,
+                    contentDescription = if (isLocal) "Delete local wallpaper" else "Report wallpaper",
                     tint = Color.White.copy(alpha = 0.85f),
                     modifier = Modifier.size(14.dp)
                 )
             }
         }
 
-        // Loading overlay while downloading & hot-swapping
         if (isApplying) {
             Box(
                 modifier = Modifier
@@ -197,7 +206,6 @@ fun WallpaperCard(
             }
         }
 
-        // Bottom caption & uploader metadata
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -205,7 +213,7 @@ fun WallpaperCard(
                 .padding(12.dp)
         ) {
             Text(
-                text = item.caption.ifBlank { "Community Loop" },
+                text = item.caption.ifBlank { if (isLocal) "My Local Loop" else "Community Loop" },
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
                 maxLines = 1,
@@ -220,13 +228,13 @@ fun WallpaperCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(VioletPrimary.copy(alpha = 0.2f))
+                        .background((if (isLocal) CyanSecondary else VioletPrimary).copy(alpha = 0.2f))
                         .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = "@${item.shortUploaderId}",
+                        text = if (isLocal) "On Device" else "@${item.shortUploaderId}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = VioletPrimary
+                        color = if (isLocal) CyanSecondary else VioletPrimary
                     )
                 }
                 Text(

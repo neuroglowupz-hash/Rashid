@@ -12,8 +12,9 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Manages internal app-private video storage under filesDir/wallpapers/ with atomic
- * `.part` file writes and automatic cleanup of stale cached videos.
+ * Manages app-private video storage:
+ * - [cacheDir] (`filesDir/wallpapers/`) stores remote community downloads and auto-prunes old items.
+ * - [localDir] (`filesDir/local_wallpapers/`) stores user-added local wallpapers and is never auto-pruned.
  */
 class VideoCacheManager(private val context: Context) {
 
@@ -30,11 +31,18 @@ class VideoCacheManager(private val context: Context) {
             if (!exists()) mkdirs()
         }
 
+    val localDir: File
+        get() = File(context.filesDir, Constants.LOCAL_DIR_NAME).apply {
+            if (!exists()) mkdirs()
+        }
+
     fun sanitizeFileName(raw: String, fallbackId: String): String {
         val clean = raw.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val ext = when {
             clean.endsWith(".webm", ignoreCase = true) -> "webm"
-            clean.endsWith(".mp4", ignoreCase = true) -> "mp4"
+            clean.endsWith(".mov", ignoreCase = true) -> "mov"
+            clean.endsWith(".mkv", ignoreCase = true) -> "mkv"
+            clean.endsWith(".3gp", ignoreCase = true) -> "3gp"
             else -> "mp4"
         }
         val safeId = fallbackId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank {
@@ -43,17 +51,8 @@ class VideoCacheManager(private val context: Context) {
         return "wp_${safeId}.$ext"
     }
 
-    fun findCachedFile(wallpaperId: String, fileName: String? = null): File? {
-        val candidates = listOfNotNull(
-            fileName?.let { File(cacheDir, sanitizeFileName(it, wallpaperId)) },
-            File(cacheDir, sanitizeFileName("video.mp4", wallpaperId)),
-            File(cacheDir, sanitizeFileName("video.webm", wallpaperId))
-        )
-        return candidates.firstOrNull { it.exists() && it.length() > 0L }
-    }
-
     /**
-     * Downloads a remote wallpaper video atomically to internal storage and prunes old files.
+     * Downloads a remote wallpaper video atomically to internal cache and prunes old remote files.
      */
     suspend fun downloadVideo(
         wallpaperId: String,
@@ -115,26 +114,62 @@ class VideoCacheManager(private val context: Context) {
     }
 
     /**
-     * Copies a locally picked gallery video into internal storage so the user can test
-     * DynamicLiveWallpaperService immediately (even without Firebase configured).
+     * Copies a user-picked video into the persistent [localDir] so it is never deleted by
+     * remote cache cleanup and always plays reliably after process restarts or reboots.
+     */
+    suspend fun copyToLocalLibrary(
+        uri: Uri,
+        wallpaperId: String,
+        extension: String
+    ): File = withContext(Dispatchers.IO) {
+        copyUriToDirectory(
+            uri = uri,
+            directory = localDir,
+            fileName = sanitizeFileName("local.$extension", wallpaperId)
+        )
+    }
+
+    /**
+     * Copies a cloud-published video into the remote cache for instant local playback.
      */
     suspend fun copyLocalVideo(
         uri: Uri,
         wallpaperId: String,
         extension: String
     ): File = withContext(Dispatchers.IO) {
-        val targetFile = File(cacheDir, sanitizeFileName("local.$extension", wallpaperId))
-        val tempFile = File(cacheDir, "${targetFile.name}.part")
+        val file = copyUriToDirectory(
+            uri = uri,
+            directory = cacheDir,
+            fileName = sanitizeFileName("video.$extension", wallpaperId)
+        )
+        pruneOldVideos(keepFile = file)
+        file
+    }
+
+    private fun copyUriToDirectory(
+        uri: Uri,
+        directory: File,
+        fileName: String
+    ): File {
+        val targetFile = File(directory, fileName)
+        val tempFile = File(directory, "$fileName.part")
         if (tempFile.exists()) tempFile.delete()
 
-        val input = context.contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open selected video")
+        val resolver = context.contentResolver
+        val input = resolver.openInputStream(uri)
+            ?: throw IOException("Unable to read the selected video. Try Browse Files.")
 
         input.use { stream ->
             FileOutputStream(tempFile).use { output ->
-                stream.copyTo(output, bufferSize = 16 * 1024)
-                output.fd.sync()
+                stream.copyTo(output, bufferSize = 32 * 1024)
+                output.flush()
+                runCatching { output.fd.sync() }
             }
+        }
+
+        if (!tempFile.exists() || tempFile.length() == 0L) {
+            tempFile.delete()
+            throw IOException("Selected video copied as an empty file.")
         }
 
         if (targetFile.exists()) targetFile.delete()
@@ -142,14 +177,22 @@ class VideoCacheManager(private val context: Context) {
             tempFile.copyTo(targetFile, overwrite = true)
             tempFile.delete()
         }
+        return targetFile
+    }
 
-        pruneOldVideos(keepFile = targetFile)
-        targetFile
+    fun deleteFileIfExists(pathOrUri: String?) {
+        if (pathOrUri.isNullOrBlank()) return
+        val path = pathOrUri.removePrefix("file://")
+        runCatching {
+            val file = File(path)
+            if (file.exists() && file.absolutePath.startsWith(context.filesDir.absolutePath)) {
+                file.delete()
+            }
+        }
     }
 
     /**
-     * Keeps only the newly active video plus the most recent previous video (as rollback safety),
-     * and deletes any orphaned `.part` temp files.
+     * Prunes only the remote cache directory; user-added local wallpapers in [localDir] are kept.
      */
     fun pruneOldVideos(keepFile: File? = null) {
         val files = cacheDir.listFiles()?.toList().orEmpty()

@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.wallsync.livewallpaper.core.ValidatedVideo
 import com.wallsync.livewallpaper.data.model.WallpaperItem
+import com.wallsync.livewallpaper.ui.theme.CoralError
 import com.wallsync.livewallpaper.ui.theme.CyanSecondary
 import com.wallsync.livewallpaper.ui.theme.EmeraldActive
 import com.wallsync.livewallpaper.ui.theme.ObsidianCard
@@ -56,9 +58,11 @@ fun WallpaperPreviewSheet(
     isApplying: Boolean,
     onDismiss: () -> Unit,
     onApplyClick: () -> Unit,
-    onReportClick: () -> Unit
+    onReportClick: () -> Unit,
+    onDeleteLocalClick: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isLocal = item.status == "local"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -73,7 +77,7 @@ fun WallpaperPreviewSheet(
                 .padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Centered phone-frame looping video preview
+            // Centered phone-frame looping video preview (TextureView-backed)
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.68f)
@@ -88,7 +92,6 @@ fun WallpaperPreviewSheet(
             ) {
                 VideoPreviewPlayer(videoUri = Uri.parse(item.videoUrl))
 
-                // Minimal notch ornament
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -129,15 +132,19 @@ fun WallpaperPreviewSheet(
             Spacer(modifier = Modifier.height(18.dp))
 
             Text(
-                text = item.caption.ifBlank { "Community Loop" },
+                text = item.caption.ifBlank { if (isLocal) "My Local Loop" else "Community Loop" },
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Shared by @${item.shortUploaderId} • ${formatRelativeTime(item.timestamp)}",
+                text = if (isLocal) {
+                    "Saved on this device • ${formatRelativeTime(item.timestamp)}"
+                } else {
+                    "Shared by @${item.shortUploaderId} • ${formatRelativeTime(item.timestamp)}"
+                },
                 style = MaterialTheme.typography.bodySmall,
-                color = VioletPrimary
+                color = if (isLocal) CyanSecondary else VioletPrimary
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -149,17 +156,22 @@ fun WallpaperPreviewSheet(
             ) {
                 SpecStatTile(
                     label = "DURATION",
-                    value = if (item.durationMs > 0L) ValidatedVideo.formatDuration(item.durationMs) else "—",
+                    value = if (item.durationMs > 0L) ValidatedVideo.formatDuration(item.durationMs) else "Auto",
                     modifier = Modifier.weight(1f)
                 )
                 SpecStatTile(
                     label = "SIZE",
-                    value = if (item.fileSizeBytes > 0L) ValidatedVideo.formatFileSize(item.fileSizeBytes) else "—",
+                    value = if (item.fileSizeBytes > 0L) ValidatedVideo.formatFileSize(item.fileSizeBytes) else "Auto",
                     modifier = Modifier.weight(1f)
                 )
                 SpecStatTile(
                     label = "FORMAT",
-                    value = if (item.mimeType.contains("webm", ignoreCase = true)) "WebM" else "MP4",
+                    value = when {
+                        item.mimeType.contains("webm", true) -> "WebM"
+                        item.mimeType.contains("quicktime", true) -> "MOV"
+                        item.mimeType.contains("matroska", true) -> "MKV"
+                        else -> "MP4"
+                    },
                     valueColor = CyanSecondary,
                     modifier = Modifier.weight(1f)
                 )
@@ -180,19 +192,36 @@ fun WallpaperPreviewSheet(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            TextButton(onClick = onReportClick) {
-                Icon(
-                    imageVector = Icons.Rounded.Flag,
-                    contentDescription = null,
-                    tint = TextMuted,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Report this wallpaper",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted
-                )
+            if (isLocal && onDeleteLocalClick != null) {
+                TextButton(onClick = onDeleteLocalClick) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = CoralError,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Remove from device",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CoralError
+                    )
+                }
+            } else {
+                TextButton(onClick = onReportClick) {
+                    Icon(
+                        imageVector = Icons.Rounded.Flag,
+                        contentDescription = null,
+                        tint = TextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Report this wallpaper",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+                }
             }
         }
     }

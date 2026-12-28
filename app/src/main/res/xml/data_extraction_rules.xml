@@ -2,8 +2,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="wallpapers/" />
+        <exclude domain="file" path="local_wallpapers/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="wallpapers/" />
+        <exclude domain="file" path="local_wallpapers/" />
     </device-transfer>
 </data-extraction-rules>

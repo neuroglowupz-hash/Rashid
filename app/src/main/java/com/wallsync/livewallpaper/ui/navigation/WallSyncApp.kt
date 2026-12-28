@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -66,7 +67,6 @@ import com.wallsync.livewallpaper.ui.theme.ObsidianCardElevated
 import com.wallsync.livewallpaper.ui.theme.ObsidianGlass
 import com.wallsync.livewallpaper.ui.theme.TextSecondary
 import com.wallsync.livewallpaper.ui.theme.VioletContainer
-import com.wallsync.livewallpaper.ui.theme.VioletPrimary
 import com.wallsync.livewallpaper.ui.viewmodel.WallSyncViewModel
 
 private enum class WallSyncTab(
@@ -82,6 +82,7 @@ private enum class WallSyncTab(
 fun WallSyncApp(viewModel: WallSyncViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val hostContext = LocalContext.current
     var currentTab by rememberSaveable { mutableStateOf(WallSyncTab.GALLERY) }
 
     LaunchedEffect(viewModel) {
@@ -91,7 +92,6 @@ fun WallSyncApp(viewModel: WallSyncViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Full-bleed layered OLED atmosphere behind all screens & floating chrome
         AmbientAtmosphere()
 
         Scaffold(
@@ -139,8 +139,14 @@ fun WallSyncApp(viewModel: WallSyncViewModel) {
                     when (tab) {
                         WallSyncTab.GALLERY -> GalleryScreen(
                             state = state,
-                            onActivateWallpaper = viewModel::openWallpaperSetupPicker,
-                            onApplyWallpaper = viewModel::applyCommunityWallpaper,
+                            onActivateWallpaper = { viewModel.openWallpaperSetupPicker(hostContext) },
+                            onQuickPickLocalVideo = { uri ->
+                                viewModel.quickAddAndApplyLocalVideo(uri, hostContext)
+                            },
+                            onApplyWallpaper = { item ->
+                                viewModel.applyWallpaper(item, hostContext)
+                            },
+                            onDeleteLocalWallpaper = viewModel::deleteLocalWallpaper,
                             onReportWallpaper = viewModel::reportWallpaper,
                             onGoToUpload = { currentTab = WallSyncTab.UPLOAD },
                             onRetryFeed = viewModel::retryLoadFeed
@@ -152,12 +158,12 @@ fun WallSyncApp(viewModel: WallSyncViewModel) {
                             onClearVideo = viewModel::clearSelectedVideo,
                             onCaptionChanged = viewModel::onCaptionChanged,
                             onUploadClick = viewModel::uploadSelectedVideo,
-                            onApplyLocallyClick = viewModel::applySelectedVideoLocally
+                            onApplyLocallyClick = { viewModel.applySelectedVideoLocally(hostContext) }
                         )
 
                         WallSyncTab.SETTINGS -> SettingsScreen(
                             state = state,
-                            onActivateWallpaper = viewModel::openWallpaperSetupPicker,
+                            onActivateWallpaper = { viewModel.openWallpaperSetupPicker(hostContext) },
                             onToggleAutoUpdate = viewModel::setAutoUpdateEnabled,
                             onToggleWifiOnly = viewModel::setWifiOnlyDownloads,
                             onClearCache = viewModel::clearCachedVideos
@@ -167,7 +173,6 @@ fun WallSyncApp(viewModel: WallSyncViewModel) {
             }
         }
 
-        // Floating frosted-glass pill dock hovering cleanly above the system nav bar
         FloatingNavigationDock(
             currentTab = currentTab,
             onTabSelected = { currentTab = it },
@@ -209,7 +214,6 @@ private fun FloatingNavigationDock(
             modifier = Modifier.weight(1f)
         )
 
-        // Elevated signature gradient center Studio button
         Box(
             modifier = Modifier
                 .padding(horizontal = 8.dp)
@@ -232,7 +236,7 @@ private fun FloatingNavigationDock(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
-                contentDescription = "Upload live wallpaper",
+                contentDescription = "Add live wallpaper",
                 tint = ObsidianBg,
                 modifier = Modifier.size(26.dp)
             )

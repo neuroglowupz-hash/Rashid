@@ -25,16 +25,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +62,8 @@ import com.wallsync.livewallpaper.ui.components.GlassPanel
 import com.wallsync.livewallpaper.ui.components.GradientActionButton
 import com.wallsync.livewallpaper.ui.components.ScreenHeader
 import com.wallsync.livewallpaper.ui.components.VideoPreviewPlayer
+import com.wallsync.livewallpaper.ui.theme.AmberContainer
+import com.wallsync.livewallpaper.ui.theme.AmberWarn
 import com.wallsync.livewallpaper.ui.theme.CoralContainer
 import com.wallsync.livewallpaper.ui.theme.CoralError
 import com.wallsync.livewallpaper.ui.theme.CyanSecondary
@@ -95,15 +99,23 @@ fun UploadScreen(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = onVideoPicked
     )
+    val filesPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = onVideoPicked
+    )
 
-    val launchPicker = {
+    val launchGalleryPicker = {
         photoPickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
         )
     }
+    val launchFilesPicker = {
+        filesPickerLauncher.launch(arrayOf("video/*"))
+    }
 
     val isUploading = state.uploadState is UploadState.Uploading
     val isValidating = state.uploadState is UploadState.Validating
+    val isBusy = isUploading || isValidating || state.isApplyingLocal
 
     Column(
         modifier = modifier
@@ -114,115 +126,129 @@ fun UploadScreen(
     ) {
         ScreenHeader(
             eyebrow = "Creator Studio",
-            title = "Drop a Live Loop",
-            subtitle = "Broadcast seamlessly to every connected phone"
+            title = "Add Live Wallpaper",
+            subtitle = "Any video works locally • 15s / 20MB for global broadcast"
         )
 
-        // Constraint metric strip
+        // Cloud upload constraint strip
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ConstraintPill(Icons.Rounded.Videocam, "MP4 / WebM", Modifier.weight(1f))
-            ConstraintPill(Icons.Rounded.Timer, "≤ 15 sec", Modifier.weight(1f))
-            ConstraintPill(Icons.Rounded.SdStorage, "≤ 20 MB", Modifier.weight(1f))
+            ConstraintPill(Icons.Rounded.Videocam, "Any Local", Modifier.weight(1f))
+            ConstraintPill(Icons.Rounded.Timer, "≤ 15s Cloud", Modifier.weight(1f))
+            ConstraintPill(Icons.Rounded.SdStorage, "≤ 20MB Cloud", Modifier.weight(1f))
         }
 
         if (!state.isFirebaseConfigured) {
             FirebaseNoticeCard()
         }
 
-        // Studio stage: empty phone-drop target or live looping preview
+        // Studio stage: empty drop target or TextureView looping video preview
         AnimatedContent(
             targetState = state.selectedVideo,
             label = "uploadStage"
         ) { selected ->
             if (selected == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(280.dp)
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    VioletPrimary.copy(alpha = 0.16f),
-                                    ObsidianCard.copy(alpha = 0.92f)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        VioletPrimary.copy(alpha = 0.16f),
+                                        ObsidianCard.copy(alpha = 0.92f)
+                                    )
                                 )
                             )
-                        )
-                        .border(
-                            width = 1.5.dp,
-                            brush = Brush.linearGradient(
-                                listOf(
-                                    VioletPrimary.copy(alpha = 0.65f),
-                                    CyanSecondary.copy(alpha = 0.35f),
-                                    Color.White.copy(alpha = 0.12f)
-                                )
-                            ),
-                            shape = RoundedCornerShape(28.dp)
-                        )
-                        .clickable(enabled = !isValidating && !isUploading, onClick = launchPicker),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isValidating) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(color = CyanSecondary, strokeWidth = 2.5.dp)
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Inspecting video metadata…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            .border(
+                                width = 1.5.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(
+                                        VioletPrimary.copy(alpha = 0.65f),
+                                        CyanSecondary.copy(alpha = 0.35f),
+                                        Color.White.copy(alpha = 0.12f)
+                                    )
+                                ),
+                                shape = RoundedCornerShape(28.dp)
                             )
-                        }
-                    } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(28.dp)
-                        ) {
-                            // Concentric luminous icon halo
-                            Box(
-                                modifier = Modifier
-                                    .size(92.dp)
-                                    .clip(CircleShape)
-                                    .background(VioletPrimary.copy(alpha = 0.10f))
-                                    .border(1.dp, VioletPrimary.copy(alpha = 0.28f), CircleShape),
-                                contentAlignment = Alignment.Center
+                            .clickable(enabled = !isBusy, onClick = launchGalleryPicker),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isValidating) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(color = CyanSecondary, strokeWidth = 2.5.dp)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = "Opening video…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(24.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(64.dp)
+                                        .size(88.dp)
                                         .clip(CircleShape)
-                                        .background(VioletPrimary.copy(alpha = 0.22f)),
+                                        .background(VioletPrimary.copy(alpha = 0.10f))
+                                        .border(1.dp, VioletPrimary.copy(alpha = 0.28f), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.VideoFile,
-                                        contentDescription = null,
-                                        tint = CyanSecondary,
-                                        modifier = Modifier.size(30.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(60.dp)
+                                            .clip(CircleShape)
+                                            .background(VioletPrimary.copy(alpha = 0.22f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VideoFile,
+                                            contentDescription = null,
+                                            tint = CyanSecondary,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
                                 }
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Text(
+                                    text = "Choose from Gallery",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Supports MP4, WebM, MOV, MKV & screen recordings",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
                             }
-                            Spacer(modifier = Modifier.height(18.dp))
-                            Text(
-                                text = "Choose Video from Gallery",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Uses Android Photo Picker with zero extra storage permissions",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
                         }
+                    }
+
+                    // Fallback Documents/Downloads browser for videos hidden from Photo Picker
+                    OutlinedButton(
+                        onClick = launchFilesPicker,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Browse Files & Downloads", fontWeight = FontWeight.SemiBold)
                     }
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Phone-bezel looping video preview
                     Box(
                         modifier = Modifier.fillMaxWidth(),
                         contentAlignment = Alignment.Center
@@ -241,7 +267,6 @@ fun UploadScreen(
                         ) {
                             VideoPreviewPlayer(videoUri = selected.uri)
 
-                            // Notch ornament
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
@@ -252,7 +277,6 @@ fun UploadScreen(
                                     .background(Color.Black.copy(alpha = 0.58f))
                             )
 
-                            // Top-right glass action controls
                             Row(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -260,8 +284,8 @@ fun UploadScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 IconButton(
-                                    onClick = launchPicker,
-                                    enabled = !isUploading,
+                                    onClick = launchGalleryPicker,
+                                    enabled = !isBusy,
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
@@ -276,7 +300,7 @@ fun UploadScreen(
                                 }
                                 IconButton(
                                     onClick = onClearVideo,
-                                    enabled = !isUploading,
+                                    enabled = !isBusy,
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
@@ -293,7 +317,6 @@ fun UploadScreen(
                         }
                     }
 
-                    // Validated specs row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -307,11 +330,32 @@ fun UploadScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+
+                    // Friendly notice if video is local-only (does NOT block local wallpaper!)
+                    selected.cloudIneligibleReason?.let { notice ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AmberContainer.copy(alpha = 0.7f))
+                                .border(1.dp, AmberWarn.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Info, contentDescription = null, tint = AmberWarn, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AmberWarn
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Validation error alert
+        // Real read error (if stream could not be opened at all)
         state.validationError?.let { error ->
             Row(
                 modifier = Modifier
@@ -332,7 +376,7 @@ fun UploadScreen(
             }
         }
 
-        // Caption composer + quick preset chips
+        // Caption composer
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "CAPTION & MOOD",
@@ -342,8 +386,8 @@ fun UploadScreen(
             OutlinedTextField(
                 value = state.caption,
                 onValueChange = onCaptionChanged,
-                enabled = !isUploading && state.selectedVideo != null,
-                placeholder = { Text("Describe your loop (e.g., Neon rain over Tokyo)") },
+                enabled = !isBusy && state.selectedVideo != null,
+                placeholder = { Text("Name this wallpaper (optional)") },
                 singleLine = true,
                 supportingText = { Text("${state.caption.length}/120") },
                 shape = RoundedCornerShape(16.dp),
@@ -355,7 +399,7 @@ fun UploadScreen(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
-            if (state.selectedVideo != null && !isUploading) {
+            if (state.selectedVideo != null && !isBusy) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -459,26 +503,33 @@ fun UploadScreen(
             else -> Unit
         }
 
-        // Primary CTA + local test secondary button
+        // Primary CTA: ALWAYS make applying the local wallpaper effortless & prominent!
         GradientActionButton(
-            text = if (isUploading) "Broadcasting…" else "Publish to Everyone",
-            icon = Icons.Rounded.CloudUpload,
-            enabled = state.selectedVideo != null && !isUploading && state.isFirebaseConfigured,
-            onClick = onUploadClick
+            text = when {
+                state.isApplyingLocal -> "Applying to Live Wallpaper…"
+                else -> "Set as Local Live Wallpaper"
+            },
+            icon = Icons.Rounded.AutoAwesome,
+            enabled = state.selectedVideo != null && !isBusy,
+            onClick = onApplyLocallyClick
         )
 
+        // Secondary action: broadcast globally when Firebase is linked & video meets cloud limits
         OutlinedButton(
-            onClick = onApplyLocallyClick,
-            enabled = state.selectedVideo != null && !isUploading,
+            onClick = onUploadClick,
+            enabled = state.selectedVideo != null &&
+                state.selectedVideo.isCloudEligible &&
+                !isBusy &&
+                state.isFirebaseConfigured,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp),
             shape = RoundedCornerShape(16.dp)
         ) {
-            Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Apply Locally on This Phone",
+                text = if (isUploading) "Broadcasting…" else "Publish to Everyone (Cloud)",
                 fontWeight = FontWeight.SemiBold
             )
         }
